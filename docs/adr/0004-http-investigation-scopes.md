@@ -1,5 +1,7 @@
 # HTTP Investigations use server-owned scopes
 
+Superseded by [ADR 0005](0005-retire-investigation.md). This document describes the earlier preview.
+
 This decision extends [ADR 0002](./0002-in-memory-investigations.md) to Streamable HTTP. ADR 0002 continues to describe stdio ownership.
 
 ## Context

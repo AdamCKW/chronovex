@@ -106,6 +106,7 @@ type Registration = z.infer<typeof registrationSchema>;
 type Authorization = { code: string; clientId: string; redirectUri: string };
 type SignInOptions = { onAuthorizationUrl?: (url: URL) => void };
 type Session = z.infer<typeof sessionSchema>;
+type ReadySession = Extract<Session, { status: "ready" }>;
 type PendingSession = Extract<Session, { status: "pending" }>;
 class RefreshRejected extends Error {}
 
@@ -458,18 +459,18 @@ async function readSession(path: string): Promise<Session | undefined> {
   }
 }
 
-async function verifyRotation(path: string, pending: PendingSession): Promise<Session> {
+async function verifyRotation(path: string, pending: PendingSession): Promise<ReadySession> {
   const { receivedAt, ...tokens } = pending;
   const fingerprint = await verifyIdentity({ ...tokens, refreshReceivedAt: receivedAt });
   if (fingerprint !== tokens.accountFingerprint) {
     throw new Error("The refreshed ChatGPT account does not match the Chronovex MCP registration.");
   }
-  const ready = { ...tokens, status: "ready" } satisfies Session;
+  const ready = { ...tokens, status: "ready" } satisfies ReadySession;
   await saveSession(path, ready);
   return ready;
 }
 
-async function refreshSession(path: string, session: Session): Promise<string | undefined> {
+async function refreshSession(path: string, session: ReadySession): Promise<string | undefined> {
   const requestedAt = Date.now();
   if (
     session.expiresAt > requestedAt &&
@@ -504,10 +505,11 @@ async function refreshSession(path: string, session: Session): Promise<string | 
     refreshToken: tokens.refresh_token,
     scope: tokens.scope ?? session.scope,
   };
+  let ready: ReadySession;
   if (tokens.id_token === undefined) {
-    await saveSession(path, { ...rotated, status: "ready" });
+    ready = rotated;
+    await saveSession(path, ready);
   } else {
-    // Keep the replacement while the signing keys are unavailable. A pending token is never used.
     const pending = {
       ...rotated,
       status: "pending",
@@ -515,13 +517,13 @@ async function refreshSession(path: string, session: Session): Promise<string | 
       receivedAt: Date.now(),
     } satisfies PendingSession;
     await saveSession(path, pending);
-    await verifyRotation(path, pending);
+    ready = await verifyRotation(path, pending);
   }
-  requirePlanScope(rotated.scope);
-  if (rotated.expiresAt <= Date.now()) {
+  requirePlanScope(ready.scope);
+  if (ready.expiresAt <= Date.now()) {
     throw new Error("The ChatGPT access token expired during refresh. Try the run again.");
   }
-  return rotated.accessToken;
+  return ready.accessToken;
 }
 
 async function authorizeSession({
@@ -600,7 +602,6 @@ async function authorizeSession({
   return accessToken;
 }
 
-/** Resume the local ChatGPT plan session or authorize it after the operator has opted in. */
 export async function signInWithChatGPT(options: SignInOptions = {}): Promise<string> {
   const xdgConfigHome = process.env["XDG_CONFIG_HOME"];
   const configHome =

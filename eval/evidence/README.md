@@ -40,4 +40,4 @@ node --import tsx eval/evidence/report.ts \
   --output tmp/evidence-cohort/comparison.json
 ```
 
-The report separates model slots and the three run arms: `no-mcp`, `ultrathinking`, and `ultrathinking-prompted`. Prompted-use results use phase `hint`. It reports answer-only accuracy, micro support precision and recall, investigation call rate, and input, output, and total tokens. Token sums include only trials with complete per-step input and output usage; incomplete trials are counted separately.
+The report separates model slots and the three run arms: `no-mcp`, `ultrathinking`, and `ultrathinking-prompted`. Prompted-use results use phase `hint`. It reports answer-only accuracy, micro support precision and recall, the historical Investigation-call rate recorded in supplied result rows, and input, output, and total tokens. That metric describes saved rows only and does not show that current runs offered Investigation. Token sums include only trials with complete per-step input and output usage; incomplete trials are counted separately.

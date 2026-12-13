@@ -84,6 +84,7 @@ export interface DebuggingRecoveryAttempt {
 
 export interface DebuggingInvestigationReport {
   version: 1;
+  historical: true;
   comparisonScope: "exploratory-synthetic-no-mcp";
   modelSlot: string;
   taskCount: number;
@@ -558,6 +559,7 @@ export function buildDebuggingInvestigationReport({
 
   return {
     version: 1,
+    historical: true,
     comparisonScope: "exploratory-synthetic-no-mcp",
     modelSlot,
     taskCount: tasks.length,
@@ -643,8 +645,9 @@ export function renderDebuggingInvestigationMarkdown(report: DebuggingInvestigat
   );
 
   return [
-    "# Debugging Investigation comparison",
+    "# Historical debugging Investigation comparison",
     "",
+    "This analysis uses archived pre-retirement Investigation runs. It does not run new trials or support current product claims.",
     `Model slot: ${report.modelSlot}. Tasks: ${String(report.taskCount)}. Repeats per Condition: ${String(report.repeatsPerCondition)}.`,
     `Trial data complete: ${String(report.completeness.trialsComplete)}. Token usage complete: ${String(report.completeness.tokenUsageComplete)}.`,
     "This synthetic no-MCP comparison is exploratory under ADR 0002 and does not support a product claim.",

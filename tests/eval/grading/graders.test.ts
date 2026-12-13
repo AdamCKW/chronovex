@@ -1,6 +1,11 @@
+import fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isBbehOfficialAnswerCorrect, gradeTaskAnswer } from "../../../eval/grading/graders.js";
+import {
+  checkRevisionAnswer,
+  isBbehOfficialAnswerCorrect,
+  gradeTaskAnswer,
+} from "../../../eval/grading/graders.js";
 
 import type {
   CodeSandboxConfig,
@@ -45,6 +50,50 @@ describe("deterministic corpus graders", () => {
     ).resolves.toMatchObject({ status: "graded", correct: true });
   });
 
+  it("accepts equivalent fractions and rejects a one-unit change in the numerator", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: -10_000, max: 10_000 }),
+        fc.integer({ min: 1, max: 10_000 }),
+        fc.integer({ min: 2, max: 100 }),
+        async (numerator, denominator, scale) => {
+          const task = {
+            graderId: "numeric-exact-v1" as const,
+            expectedAnswer: `${numerator}/${denominator}`,
+          };
+          for (const offset of [0, 1]) {
+            const answer = `#### ${numerator * scale + offset}/${denominator * scale}`;
+            await expect(gradeTaskAnswer(task, answer)).resolves.toMatchObject({
+              status: "graded",
+              correct: offset === 0,
+            });
+          }
+        },
+      ),
+    );
+  });
+
+  it("accepts multiples at both bounds and rejects out-of-range or indivisible answers", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: -100, max: 100 }),
+        fc.integer({ min: 1, max: 100 }),
+        fc.integer({ min: 2, max: 50 }),
+        (start, width, multipleOf) => {
+          const minimum = start * multipleOf;
+          const maximum = (start + width) * multipleOf;
+          const rule = { kind: "integer-constraints" as const, minimum, maximum, multipleOf };
+          for (const answer of [minimum, maximum]) {
+            expect(checkRevisionAnswer(rule, String(answer)).status).toBe("pass");
+          }
+          for (const answer of [minimum - multipleOf, minimum + 1, maximum + multipleOf]) {
+            expect(checkRevisionAnswer(rule, String(answer)).status).toBe("fail");
+          }
+        },
+      ),
+    );
+  });
+
   it("ports the pinned official BBEH evaluator behavior", () => {
     expect(isBbehOfficialAnswerCorrect("Ok The final answer is: \\boxed{4}.", "4")).toBe(true);
     expect(isBbehOfficialAnswerCorrect("[Reasoning] The final answer is: \\boxed{4}.", "3")).toBe(
@@ -52,9 +101,18 @@ describe("deterministic corpus graders", () => {
     );
     expect(isBbehOfficialAnswerCorrect("Alright! The answer is: 2, 3, 4", "2,3,4")).toBe(true);
     expect(isBbehOfficialAnswerCorrect("Ok The answer is: (A)", "a")).toBe(true);
-    expect(isBbehOfficialAnswerCorrect("Ok The answer is: **25**\nHere's why.", "25.0")).toBe(true);
     expect(isBbehOfficialAnswerCorrect("The answer is: [x]", "x")).toBe(true);
     expect(isBbehOfficialAnswerCorrect("The answer is: answer?", "answer")).toBe(true);
+  });
+
+  it("matches formatted BBEH integers to their decimal equivalents", () => {
+    fc.assert(
+      fc.property(fc.integer({ min: -1_000_000, max: 1_000_000 }), (value) => {
+        const sample = `Ok The answer is: **${value}**\nHere's why.`;
+        expect(isBbehOfficialAnswerCorrect(sample, `${value}.0`)).toBe(true);
+        expect(isBbehOfficialAnswerCorrect(sample, `${value + 1}.0`)).toBe(false);
+      }),
+    );
   });
 
   it("leaves unsupported HMMT symbolic forms ungraded", async () => {
@@ -105,11 +163,12 @@ describe("deterministic corpus graders", () => {
       });
     }
     for (const schedule of [
-      [first, second, { ...second, meetingId: "Unknown" }],
-      [first, second, second],
-      [first, second, { ...second, startMinute: 700, endMinute: 730 }],
+      [first, { ...second, meetingId: "Unknown" }],
+      [first],
+      [first, { ...first, startMinute: 570, endMinute: 590 }],
+      [first, { ...second, endMinute: 791 }],
       [second, first],
-      [first, { ...second, startMinute: 584 }],
+      [first, { ...second, startMinute: 584, endMinute: 614 }],
       [first, { ...second, endMinute: 614 }],
       [
         { ...first, endMinute: 601 },
@@ -126,6 +185,57 @@ describe("deterministic corpus graders", () => {
       status: "graded",
       correct: false,
     });
+  });
+
+  it("checks generated meeting schedules against travel and duration arithmetic", async () => {
+    const meeting = fc.record({
+      dayStart: fc.integer({ min: 0, max: 1_000 }),
+      travel: fc.integer({ min: 1, max: 60 }),
+      wait: fc.integer({ min: 0, max: 20 }),
+      duration: fc.integer({ min: 2, max: 60 }),
+      slack: fc.integer({ min: 0, max: 20 }),
+    });
+    await fc.assert(
+      fc.asyncProperty(meeting, async ({ dayStart, travel, wait, duration, slack }) => {
+        const startMinute = dayStart + travel + wait;
+        const endMinute = startMinute + duration;
+        const dayEnd = endMinute + slack;
+        const task = {
+          graderId: "natural-plan-meeting-v2" as const,
+          expectedAnswer: "",
+          graderData: {
+            dayStart,
+            dayEnd,
+            startLocation: "Origin",
+            travelMinutes: { Origin: { Destination: travel } },
+            meetings: [
+              {
+                id: "meeting",
+                location: "Destination",
+                earliestStart: dayStart,
+                latestEnd: dayEnd,
+                durationMinutes: duration,
+              },
+            ],
+            targetMeetingCount: 1,
+          },
+        };
+        for (const [start, length, correct] of [
+          [startMinute, duration, true],
+          [dayStart + travel - 1, duration, false],
+          [startMinute, duration - 1, false],
+        ] as const) {
+          const schedule = [
+            { meetingId: "meeting", startMinute: start, endMinute: start + length },
+          ];
+          await expect(gradeTaskAnswer(task, JSON.stringify(schedule))).resolves.toMatchObject({
+            status: "graded",
+            correct,
+          });
+        }
+      }),
+      { seed: 20261216, numRuns: 64 },
+    );
   });
 
   it("does not execute unsupported code languages", async () => {

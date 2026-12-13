@@ -3,8 +3,6 @@ import { createServer as createNodeServer } from "node:http";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 
-import { createHttpInvestigationScopes, registerHttpInvestigation } from "../mcp/investigation.js";
-
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { ServerResponse } from "node:http";
 
@@ -120,29 +118,8 @@ function rejectRequest(response: ServerResponse): void {
 export async function startHttpServer(
   options: HttpServerOptions,
   createMcpServerFactory: () => McpServer,
-  includeInvestigation = false,
 ): Promise<RunningHttpServer> {
-  const scopes = includeInvestigation ? createHttpInvestigationScopes() : undefined;
-  const handler = createMcpHandler(
-    () => {
-      const server = createMcpServerFactory();
-      if (scopes !== undefined) {
-        registerHttpInvestigation(server, scopes);
-      }
-      return server;
-    },
-    { legacy: "reject" },
-  );
-  const closeHandlerAndScopes = async (closeServer?: () => Promise<void>): Promise<void> => {
-    try {
-      if (closeServer !== undefined) {
-        await closeServer();
-      }
-      await handler.close();
-    } finally {
-      scopes?.close();
-    }
-  };
+  const handler = createMcpHandler(createMcpServerFactory, { legacy: "reject" });
   const nodeHandler = toNodeHandler(handler);
   const allowedHostnames = new Set(
     options.allowedOriginHostnames.map((hostname) => hostname.toLowerCase()),
@@ -186,34 +163,33 @@ export async function startHttpServer(
       });
     });
   } catch (error) {
-    await closeHandlerAndScopes();
+    await handler.close();
     throw error;
   }
 
   const address = server.address();
   if (address === null || typeof address === "string") {
-    await closeHandlerAndScopes();
+    await handler.close();
     throw new Error("HTTP server did not bind to a TCP address");
   }
 
   const hostname = address.family === "IPv6" ? `[${address.address}]` : address.address;
   const endpoint = new URL(`http://${hostname}:${String(address.port)}${options.route}`);
+  let closePromise: Promise<void> | undefined;
 
   return {
     endpoint,
     async close() {
-      const closeServer = async (): Promise<void> => {
-        await new Promise<void>((resolve, reject) => {
-          server.close((error) => {
-            if (error === undefined) {
-              resolve();
-            } else {
-              reject(error);
-            }
-          });
+      closePromise ??= new Promise<void>((resolve, reject) => {
+        server.close((error) => {
+          if (error === undefined) {
+            resolve();
+          } else {
+            reject(error);
+          }
         });
-      };
-      await closeHandlerAndScopes(closeServer);
+      }).finally(async () => await handler.close());
+      await closePromise;
     },
   };
 }

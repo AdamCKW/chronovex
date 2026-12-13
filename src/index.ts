@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 
-import { INVESTIGATION_TOOL_NAME, registerInvestigation } from "./mcp/investigation.js";
 import { createServer, readServerOptions } from "./mcp/server.js";
 import { readHttpServerOptions, startHttpServer } from "./transport/http.js";
 
@@ -57,16 +56,7 @@ async function start(): Promise<void> {
 
   const createConfiguredServer = (): ReturnType<typeof createServer> => createServer(serverOptions);
   if (transport === "stdio") {
-    const handle = serveStdio(
-      () => {
-        const server = createConfiguredServer();
-        if (serverOptions.tools.includes(INVESTIGATION_TOOL_NAME)) {
-          registerInvestigation(server);
-        }
-        return server;
-      },
-      { legacy: "reject" },
-    );
+    const handle = serveStdio(createConfiguredServer, { legacy: "reject" });
     console.error("MCP server running on stdio");
     onSignals(async () => {
       await handle.close();
@@ -75,11 +65,7 @@ async function start(): Promise<void> {
   }
 
   try {
-    const handle = await startHttpServer(
-      readHttpServerOptions(),
-      createConfiguredServer,
-      serverOptions.tools.includes(INVESTIGATION_TOOL_NAME),
-    );
+    const handle = await startHttpServer(readHttpServerOptions(), createConfiguredServer);
     console.error(`MCP server running on Streamable HTTP at ${handle.endpoint.toString()}`);
     onSignals(async () => {
       await handle.close();

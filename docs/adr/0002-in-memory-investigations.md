@@ -1,5 +1,7 @@
 # In-memory Investigations
 
+Superseded by [ADR 0005](0005-retire-investigation.md). This document describes the earlier preview.
+
 The first npm preview keeps Investigations in bounded memory for the lifetime of a local stdio process. That gives the server enough history to validate Branch and Revision references and detect stale updates. The process releases its Investigation history on exit. Restart recovery is a later milestone.
 
 A Revision adds a Thought to its Branch and preserves the earlier Thought. The model opens an Investigation explicitly. Short tasks can continue to use `work_through` with the echoed Digest described in [ADR 0001](./0001-stateless-server-with-echoed-digest.md).

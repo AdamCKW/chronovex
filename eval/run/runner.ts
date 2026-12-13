@@ -8,12 +8,10 @@ import {
   stepCountIs,
   streamText,
   type LanguageModel,
-  type LanguageModelUsage,
   type Tool,
   type ToolSet,
   tool,
 } from "ai";
-import { countTokens } from "gpt-tokenizer";
 import { z } from "zod";
 
 import { TOOL_NAME } from "../../src/mcp/server.js";
@@ -31,6 +29,18 @@ import { jsonObjectSchema, jsonValueSchema } from "../shared/json.js";
 import { BASELINE_TOOL_NAME } from "../shared/schema.js";
 import { sha256 } from "../shared/utilities.js";
 
+import {
+  EMPTY_TOOL_DEFINITION_TELEMETRY,
+  UNAVAILABLE_TOOL_DEFINITION_TELEMETRY,
+  estimateInputTokens,
+  estimateRequestCostUsd,
+  observedCostUsd,
+  toolDefinitionTelemetry,
+  totalWhenKnown,
+  usageForRow,
+  usageTokenTotals,
+  type ToolDefinitionTelemetry,
+} from "./accounting.js";
 import { providerToolBody } from "./providers.js";
 import { BudgetLimitError } from "./spend.js";
 
@@ -45,9 +55,8 @@ import type {
   Revision,
   RevisionCheck,
   StepLog,
-  TokenUsage,
 } from "../shared/schema.js";
-import type { ApiModelSlot, EvaluationConfig, ModelSlot, StdioServerConfig } from "./config.js";
+import type { EvaluationConfig, ModelSlot, StdioServerConfig } from "./config.js";
 import type { BudgetLedger, BudgetSnapshot } from "./spend.js";
 import type { ListToolsResult, MCPClient } from "@ai-sdk/mcp";
 
@@ -116,24 +125,6 @@ interface FormattedError {
   kind: string;
 }
 
-interface ToolDefinitionTelemetry {
-  tokens: number | null;
-  sha256: string | null;
-  basis: "provider-request" | "mcp-catalog" | "runner-input" | "unavailable";
-}
-
-const EMPTY_TOOL_DEFINITION_TELEMETRY: ToolDefinitionTelemetry = {
-  tokens: 0,
-  sha256: sha256("[]"),
-  basis: "runner-input",
-};
-
-const UNAVAILABLE_TOOL_DEFINITION_TELEMETRY: ToolDefinitionTelemetry = {
-  tokens: null,
-  sha256: null,
-  basis: "unavailable",
-};
-
 async function listAllToolDefinitions(client: MCPClient): Promise<ListToolsResult> {
   let page = await client.listTools();
   const tools = [...page.tools];
@@ -159,69 +150,6 @@ export function formatError<Thrown>(error: Thrown): FormattedError {
   return error instanceof Error
     ? { message: error.message, kind: error.name }
     : { message: String(error), kind: "Error" };
-}
-
-function usageForRow(usage: LanguageModelUsage): TokenUsage {
-  return {
-    inputTokens: usage.inputTokens ?? null,
-    outputTokens: usage.outputTokens ?? null,
-    totalTokens: usage.totalTokens ?? null,
-    cachedInputTokens: usage.inputTokenDetails.cacheReadTokens ?? null,
-    reasoningTokens: usage.outputTokenDetails.reasoningTokens ?? null,
-  };
-}
-
-function observedCostUsd(usage: TokenUsage, slot: ModelSlot): number | null {
-  return slot.provider === "openai-chatgpt-plan" ||
-    usage.inputTokens === null ||
-    usage.outputTokens === null
-    ? null
-    : (usage.inputTokens * slot.inputUsdPerMillion +
-        usage.outputTokens * slot.outputUsdPerMillion) /
-        1_000_000;
-}
-
-const REQUEST_FRAMING_TOKEN_ALLOWANCE = 2048;
-
-function estimateInputTokens(
-  systemPrompt: string,
-  taskPrompt: string,
-  messages: object,
-  toolDescriptions: JsonValue,
-): number {
-  const serializedRequest = JSON.stringify({
-    systemPrompt,
-    taskPrompt,
-    messages,
-    toolDescriptions,
-  });
-  const serializedBytes = Buffer.byteLength(serializedRequest, "utf8");
-  return serializedBytes + REQUEST_FRAMING_TOKEN_ALLOWANCE;
-}
-
-function toolDefinitionTelemetry(
-  definitions: readonly JsonValue[],
-  basis: ToolDefinitionTelemetry["basis"],
-): ToolDefinitionTelemetry {
-  const serialized = JSON.stringify(definitions);
-  return {
-    tokens: definitions.length === 0 ? 0 : countTokens(serialized),
-    sha256: sha256(serialized),
-    basis,
-  };
-}
-
-function totalWhenKnown(values: readonly (number | null)[]): number | null {
-  return values.some((value) => value === null)
-    ? null
-    : values.reduce<number>((total, value) => total + (value ?? 0), 0);
-}
-
-function estimateRequestCostUsd(inputTokens: number, slot: ApiModelSlot): number {
-  return (
-    (inputTokens * slot.inputUsdPerMillion + slot.maxOutputTokens * slot.outputUsdPerMillion) /
-    1_000_000
-  );
 }
 
 const completedResponseEvent = z.object({ type: z.literal("response.completed") });
@@ -505,6 +433,7 @@ const REVISION_PROMPT =
 function summarize(rows: readonly EvalRunResult[], budget: BudgetSnapshot): EvaluationSummary {
   const answeredWithTool = rows.filter((row) => row.status === "completed" && row.toolCalled);
   const toolCalledCount = rows.filter((row) => row.toolCalled).length;
+  const usage = usageTokenTotals(rows);
   return {
     rows: rows.length,
     completed: rows.filter((row) => row.status === "completed").length,
@@ -534,16 +463,8 @@ function summarize(rows: readonly EvalRunResult[], budget: BudgetSnapshot): Eval
     ),
     markedNudges: rows.reduce((count, row) => count + row.markedNudgeCount, 0),
     thoughts: rows.reduce((count, row) => count + row.thoughtCount, 0),
-    inputTokens: rows.reduce(
-      (count, row) =>
-        count + row.steps.reduce((sum, step) => sum + (step.usage.inputTokens ?? 0), 0),
-      0,
-    ),
-    outputTokens: rows.reduce(
-      (count, row) =>
-        count + row.steps.reduce((sum, step) => sum + (step.usage.outputTokens ?? 0), 0),
-      0,
-    ),
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
     spendUsd: budget.spentUsd,
     reservedUsd: budget.reservedUsd,
   };

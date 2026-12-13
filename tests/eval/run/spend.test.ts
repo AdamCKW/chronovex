@@ -1,8 +1,9 @@
 import path from "node:path";
 
+import fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
-import { FileBudgetLedger } from "../../../eval/run/spend.js";
+import { BudgetLimitError, FileBudgetLedger, MemoryBudgetLedger } from "../../../eval/run/spend.js";
 import { createTempDirectory } from "../support/temp-directory.js";
 
 describe("durable evaluation budget ledger", () => {
@@ -30,5 +31,22 @@ describe("durable evaluation budget ledger", () => {
     await firstRun.close();
     const nextRun = await FileBudgetLedger.open(ledgerPath, 9.5);
     await nextRun.close();
+  });
+
+  it("rejects excess reservations but records actual overspend", async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.integer({ min: 1, max: 950 }), async (cents) => {
+        const limit = cents / 100;
+        const over = (cents + 1) / 100;
+        const ledger = MemoryBudgetLedger.create(limit);
+        await expect(ledger.reserve("excess", over)).rejects.toBeInstanceOf(BudgetLimitError);
+        expect(await ledger.snapshot()).toMatchObject({ spentUsd: 0, reservedUsd: 0 });
+
+        await ledger.reserve("request", limit);
+        expect(await ledger.snapshot()).toMatchObject({ spentUsd: 0, reservedUsd: limit });
+        await expect(ledger.settle("request", over)).rejects.toBeInstanceOf(BudgetLimitError);
+        expect(await ledger.snapshot()).toMatchObject({ spentUsd: over, reservedUsd: 0 });
+      }),
+    );
   });
 });

@@ -324,7 +324,10 @@ describe("debugging Investigation report", () => {
     });
     expect(report.exploratoryInterpretation).toMatchObject({ decision: "inconclusive" });
     expect(report.completeness).toMatchObject({ trialsComplete: true, tokenUsageComplete: true });
+    expect(report.historical).toBe(true);
     const markdown = renderDebuggingInvestigationMarkdown(report);
+    expect(markdown).toContain("archived pre-retirement Investigation runs");
+    expect(markdown).toContain("does not run new trials or support current product claims");
     expect(markdown).toContain("This synthetic no-MCP comparison is exploratory under ADR 0002");
     expect(markdown).toContain("does not support a product claim");
     expect(markdown).toContain("## Results by Condition");

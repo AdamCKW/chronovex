@@ -15,7 +15,7 @@ function rawConfig(provider: ApiModelSlot["provider"], baseURL?: string): JsonVa
   );
 }
 
-describe("evaluation configuration pricing", () => {
+describe("evaluation configuration", () => {
   it("requires positive prices for non-local live models", () => {
     expect(() => parseEvaluationConfig(rawConfig("openai-chat"))).toThrow(
       /positive input and output prices/i,
@@ -27,5 +27,13 @@ describe("evaluation configuration pricing", () => {
       rawConfig("openai-compatible", "http://localhost:11434/v1"),
     );
     expect(config.models[0]).toMatchObject({ inputUsdPerMillion: 0, outputUsdPerMillion: 0 });
+  });
+
+  it("rejects the retired Investigation fixture selector", () => {
+    const config = jsonValueSchema.parse({
+      ...evaluationConfig(),
+      fixtureScenario: "investigation",
+    });
+    expect(() => parseEvaluationConfig(config)).toThrow(/unrecognized key/i);
   });
 });

@@ -4,7 +4,6 @@ import { connect as tcpConnect } from "node:net";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
 
-import { createHttpInvestigationScopes } from "../../src/mcp/investigation.js";
 import { createServer } from "../../src/mcp/server.js";
 import { readHttpServerOptions, startHttpServer } from "../../src/transport/http.js";
 
@@ -53,11 +52,10 @@ async function rawPostStatus(endpoint: URL, head: string): Promise<number> {
 }
 
 describe("Streamable HTTP server", () => {
-  async function start(route = "/mcp", includeInvestigation = false): Promise<RunningHttpServer> {
+  async function start(route = "/mcp"): Promise<RunningHttpServer> {
     const running = await startHttpServer(
       { host: "127.0.0.1", port: 0, route, allowedOriginHostnames: ["trusted.example"] },
       createServer,
-      includeInvestigation,
     );
     onTestFinished(async () => {
       await running.close();
@@ -96,69 +94,6 @@ describe("Streamable HTTP server", () => {
     ).toThrow("Invalid Origin allowlist hostname");
   });
 
-  it("expires idle scopes, frees capacity, and clears scope state on close", () => {
-    let currentTime = 0;
-    const scopes = createHttpInvestigationScopes({
-      maxScopes: 1,
-      idleTimeoutMs: 10,
-      now: () => currentTime,
-    });
-    try {
-      const first = scopes.open({ action: "open", title: "First", content: "First Thought" });
-      if (!("scopeId" in first)) throw new Error("Initial HTTP open did not return a scopeId");
-
-      expect(
-        scopes.open({ action: "open", title: "Blocked", content: "Scope capacity is full" }),
-      ).toMatchObject({ error: { code: "limit" } });
-
-      currentTime = 9;
-      expect(
-        scopes.process(first.scopeId, {
-          action: "list",
-          scopeId: first.scopeId,
-          offset: 0,
-          limit: 5,
-        }),
-      ).toMatchObject({ investigations: { items: [{ id: first.investigation.id }] } });
-      currentTime = 18;
-      expect(
-        scopes.open({
-          action: "open",
-          title: "Still active",
-          content: "Recent activity extended it",
-        }),
-      ).toMatchObject({ error: { code: "limit" } });
-
-      currentTime = 19;
-      const replacement = scopes.open({
-        action: "open",
-        title: "Replacement",
-        content: "The idle scope expired",
-      });
-      if (!("scopeId" in replacement)) throw new Error("Replacement open did not return a scopeId");
-      expect(
-        scopes.process(first.scopeId, {
-          action: "list",
-          scopeId: first.scopeId,
-          offset: 0,
-          limit: 5,
-        }),
-      ).toMatchObject({ error: { code: "unknown_scope" } });
-
-      scopes.close();
-      expect(
-        scopes.process(replacement.scopeId, {
-          action: "list",
-          scopeId: replacement.scopeId,
-          offset: 0,
-          limit: 5,
-        }),
-      ).toMatchObject({ error: { code: "unknown_scope" } });
-    } finally {
-      scopes.close();
-    }
-  });
-
   it("rejects an explicitly empty Origin", async () => {
     const server = await start();
 
@@ -172,7 +107,7 @@ describe("Streamable HTTP server", () => {
   });
 
   it("matches a valid Origin by hostname, regardless of scheme and port", async () => {
-    const server = await start("/mcp", true);
+    const server = await start();
 
     const client = new Client(
       { name: "origin-test-client", version: "1.0.0" },
@@ -190,7 +125,7 @@ describe("Streamable HTTP server", () => {
       await client.connect(transport);
       const { tools } = await client.listTools();
 
-      expect(tools.map((tool) => tool.name)).toEqual(["work_through", "investigation"]);
+      expect(tools.map((tool) => tool.name)).toEqual(["work_through"]);
     } finally {
       await client.close();
     }

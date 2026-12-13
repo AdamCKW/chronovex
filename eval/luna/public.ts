@@ -54,12 +54,10 @@ const bbehRowsByFamily = {
   zebra_puzzles: [1, 4, 25, 44, 120, 136, 151, 152],
 };
 
-// Five examples spread across each of the 3- to 10-participant strata.
-const meetingRows = Array.from({ length: 8 }, (_, stratum) =>
-  [0, 19, 38, 57, 76].map((offset) => (stratum + 2) * 100 + offset),
-).flat();
+const meetingRows = [3, 4, 5, 6, 7, 8, 9, 10].flatMap((participants) =>
+  [0, 19, 38, 57, 76].map((offset) => (participants - 1) * 100 + offset),
+);
 
-// Manually reviewed test rows with short prompts and two worked calculations.
 const gsm8kRows = [
   1, 3, 21, 23, 32, 33, 34, 48, 55, 56, 59, 69, 79, 82, 83, 92, 96, 105, 113, 126, 127, 131, 134,
   139, 140, 142, 167, 168, 179, 185, 190, 194, 195, 196, 197, 215, 217, 222, 223, 248,

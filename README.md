@@ -1,101 +1,100 @@
 # Chronovex MCP
 
-Chronovex MCP is a Model Context Protocol (MCP) server that gives an AI assistant two tools for multi-step work.
+**Give your agent a way to notice when it's going in circles.**
 
-- Use `work_through` when one step depends on another. The assistant passes a short token, the Digest, from one call to the next. That lets the tool flag repeated steps or answers without keeping a history on the server. [Digest and effort settings](docs/digest-and-effort.md)
-- Use `investigation` when you need to keep a debugging history. The assistant can fork a branch for each suspected cause, record the results of tests the host runs, and cite those observations in a conclusion. The server keeps the investigation in memory until you delete it, its HTTP scope expires, or the server stops. [Investigation actions and limits](docs/investigations.md)
+Chronovex is a Model Context Protocol server with one tool, `work_through`. It flags repeated steps, answers that stop changing, and answers that flip back and forth. Your agent decides when to stop.
 
-## Build the local preview
+[Quick start](#quick-start) · [Try it](#try-it) · [HTTP setup](docs/streamable-http.md) · [Evaluation results](#evaluation-results)
 
-The preview package is `chronovex-mcp@0.2.0-rc.0`. Build it from this checkout with pnpm 12.26.0. Use Node.js 24.11.0 or later in the 24.x series, or Node.js 26 or later. The host must support MCP `2026-07-28`.
+## What a nudge looks like
+
+Imagine an agent planning a release. It picks Friday, switches to Monday, then picks Friday again. On the third call, Chronovex replies with this prompt.
+
+> [Nudge] Your candidate answer has returned to an earlier alternative. Identify what evidence would distinguish the alternatives.
+
+Now the agent has a concrete next step. Check who can roll back the release over the weekend.
+
+The server keeps no conversation history. Each reply ends with a **Digest**, a short token that carries a count and fingerprints of recent steps and answers. The agent passes it back on the next call. Chronovex can spot a pattern, but it can't tell which answer is right.
+
+## Quick start
+
+Use Node.js 24.11 or later in the 24.x series, or Node.js 26 or later. You'll need pnpm 12.26.0 and a host that supports MCP `2026-07-28`.
+
+### 1. Build from the repository root
 
 ```sh
 pnpm install
 pnpm build
+node -p "require('node:path').resolve('dist/index.js')"
 ```
 
-### Connect over stdio
+Copy the absolute path printed by the last command.
 
-For a host that launches its own server process, pack the build from the repository root. The second command prints the path to use in your host configuration.
+### 2. Connect your host
 
-```sh
-pnpm pack
-realpath chronovex-mcp-0.2.0-rc.0.tgz
-```
-
-For hosts that use `mcpServers`, add the following entry and replace the example tarball path with yours. The host needs `npx` on its path.
+**Stdio** · If your host uses `mcpServers`, replace the example path below with the one you copied.
 
 ```json
 {
   "mcpServers": {
     "chronovex-mcp": {
-      "command": "npx",
-      "args": [
-        "--yes",
-        "--package",
-        "/absolute/path/chronovex-mcp-0.2.0-rc.0.tgz",
-        "chronovex-mcp"
-      ],
-      "env": {
-        "ULTRATHINKING_TOOLS": "work_through,investigation"
-      }
+      "command": "node",
+      "args": ["/absolute/path/to/dist/index.js"]
     }
   }
 }
 ```
 
-If you run the host from this checkout, you can also set the command to `node` and use the absolute path to `dist/index.js` as its only argument.
-
-By default, the server offers only `work_through`. Set `ULTRATHINKING_TOOLS` to `work_through,investigation` to include `investigation`. Reconnect the host to refresh its tool list.
-
-### Connect over Streamable HTTP
-
-From the repository root, start the built server and leave it running.
+**Streamable HTTP** · If your host connects by URL, run this command instead. Leave the process running and connect to `http://127.0.0.1:3000/mcp`.
 
 ```sh
 node dist/index.js --transport http
 ```
 
-Select Streamable HTTP in your MCP host and enter `http://127.0.0.1:3000/mcp` as the server URL. By default, the host lists only `work_through`.
+For remote access, [configure a gateway with authentication and TLS](docs/streamable-http.md#self-hosted-gateway-boundary) before exposing the listener.
 
-To offer both tools over HTTP, set `ULTRATHINKING_TOOLS=work_through,investigation` in the server process environment before starting it.
+### 3. Check the tool list
 
-On the first HTTP `investigation` call, use `action: "open"` and omit `scopeId`. Save the returned `scopeId` and pass it to every later investigation call in that scope, including `list`, `delete`, and additional `open` calls. Keep the handle private. Anyone who has it can access the scope. Stdio uses the server process as its scope.
+Reconnect your host. Chronovex should list exactly one tool, `work_through`. If you used the earlier preview, remove `ULTRATHINKING_TOOLS` from your configuration. The server ignores it.
 
-For remote access, put the listener behind a gateway that enforces authentication and terminates TLS. [HTTP settings and gateway setup](docs/streamable-http.md)
+## Try it
 
-## Development
+Open your host's tool inspector and call `work_through` with these arguments.
 
-Run `pnpm dev` to restart the stdio server as you edit. Use a host that supports MCP `2026-07-28` to try calls interactively.
+```json
+{
+  "kind": "plan",
+  "content": "Check weekend rollback coverage before choosing a release day.",
+  "answer": "Friday"
+}
+```
 
-Run `pnpm check` to check formatting, lint rules, types, and tests. Use `pnpm format` to apply formatting. To test the packaged CLI in a fresh install, follow the [clean-install check](docs/investigations.md#clean-install-check).
+Copy the token after `digest:` from the last line of the reply. Repeat the call with the same `content` and the token in the `digest` field. Look for `[Nudge] This Thought repeats an earlier Thought.`
+
+### For agents
+
+Use `work_through` when one decision depends on another. Answer direct questions in chat.
+
+| Field     | What to send                                                       |
+| --------- | ------------------------------------------------------------------ |
+| `kind`    | Choose `plan`, `step`, `check`, or `final` in any order.           |
+| `content` | Describe the step or check in one short statement.                 |
+| `answer`  | Include a candidate answer when you want to track changes.         |
+| `digest`  | Copy the latest token exactly to continue. Omit it to start fresh. |
+
+When you can answer, reply to the user. A `final` call is optional. [See the nudge rules and soft cap](docs/digest-and-effort.md) to tune how often the tool prompts you.
 
 ## Evaluation results
 
-The recorded hard and easy comparisons used GPT-6 Luna with reasoning effort `none`, the default stdio tool set, and automatic tool selection. The Investigation runs enabled both tools. [Luna evaluation method](eval/luna/README.md)
+GPT-6 Luna scored higher with Chronovex on fully graded hard-task pairs. Failed and ungraded trials left the comparison inconclusive. On the easy set, Luna answered all 40 questions correctly with and without Chronovex. It used `work_through` in one of those 40 trials.
 
-### Default tool set
+[Read the scores, token costs, and limitations](docs/evaluation-results.md), including the results that led us to retire Investigation.
 
-| Run                                      |   No MCP | Sequential Thinking | Chronovex |
-| ---------------------------------------- | -------: | ------------------: | --------: |
-| Hard, correct out of graded trials       | 76 / 315 |           128 / 314 | 149 / 304 |
-| Easy GSM8K, correct out of graded trials |  40 / 40 |                   — |   40 / 40 |
+## Development
 
-- Across 149 of 160 fully graded hard-task pairs, Chronovex scored 8.39 percentage points higher than Sequential Thinking `2.0.0` (approximate 95% interval +2.24 to +14.54). The comparison was inconclusive under its decision rule because the two conditions had 17 failed and five ungraded trials. The paired difference versus no MCP was +24.50 points (95% interval +17.66 to +31.33), also inconclusive under the same rule.
-- In the easy run, Luna called `work_through` in one of 40 trials. On the 39 pairs without a call, the median overhead was 279 input tokens, below the 400-token limit. With no drop in accuracy, the run passed the [easy-task criteria](eval/luna/protocol-change-2026-12-10.md).
-
-A separate host test at revision `8dbd001` used GPT-6 Luna at maximum reasoning effort. OpenCode found `work_through` through search on a hard planning prompt and made two calls. It made no calls or searches for one-step arithmetic. Codex called the tool on the hard prompt, and its trace contained no search event.
-
-### Investigation and Nudge experiments
-
-| Run                             |  No MCP | Investigation available | Investigation prompted |
-| ------------------------------- | ------: | ----------------------: | ---------------------: |
-| Synthetic debugging, GPT-6 Luna | 61 / 80 |                 55 / 80 |                60 / 80 |
-| Evidence, GPT-6 Luna            | 41 / 80 |                 40 / 80 |                40 / 80 |
-| Evidence, GPT-6.2 Astra         | 65 / 80 |                 65 / 80 |      24 / 34 (partial) |
-
-Evidence scores require a correct answer and citations covering all gold passages. Neither model chose Investigation without prompting in these runs. Prompted Investigation showed no clear gain for Luna. The Astra prompted run stopped at the plan limit, with 46 of 80 trials missing a result. The debugging run used synthetic cases and is exploratory. [Evidence evaluation method](eval/evidence/README.md) · [Debugging claim requirements](docs/adr/0002-in-memory-investigations.md)
-
-The two-agreement Nudge and blind-spot Check wording were tested on 16 tasks. Neither variant cleared its preset threshold for adoption. The recorded results also leave the wider Investigation wording and new fields on hold.
-
-Run `pnpm eval:fixtures` to check the evaluation workflow locally without a live model. [Fixture evaluation guide](eval/README.md)
+| Goal                                             | Command                   |
+| ------------------------------------------------ | ------------------------- |
+| Restart the stdio server on edits                | `pnpm dev`                |
+| Check formatting, lint, types, and tests         | `pnpm check`              |
+| Run the evaluation workflow without a live model | `pnpm eval:fixtures`      |
+| Create a local preview tarball                   | `pnpm build && pnpm pack` |

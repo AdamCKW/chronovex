@@ -1,7 +1,5 @@
 # Stateless `work_through` with an echoed Digest
 
-This decision applies to `work_through`. [ADR 0002](./0002-in-memory-investigations.md) records the design for process-local Investigations.
-
 `work_through` keeps no Thoughts or other data between calls. The Digest carries the bounded history used for stable-answer, repeated-Thought, oscillation, and soft-cap Nudges. The server returns a new Digest with each reply, and the model can supply it with the next call.
 
 ## Considered Options

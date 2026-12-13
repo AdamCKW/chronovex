@@ -6,11 +6,12 @@ import { z } from "zod";
 
 import { RUN_PROBE_TOOL_NAME, debuggingProbeSetSchema } from "../../../eval/debugging/probes.js";
 import { textAnswer, toolCall } from "../../../eval/fixtures/model.js";
-import { investigationFixtureServer, nudgeFixtureServer } from "../../../eval/fixtures/servers.js";
+import { nudgeFixtureServer, workThroughFixtureServer } from "../../../eval/fixtures/servers.js";
 import { buildDebuggingTasks } from "../../../eval/luna/debugging.js";
 import { runEvaluation } from "../../../eval/run/runner.js";
 import { MemoryBudgetLedger } from "../../../eval/run/spend.js";
 import { jsonObjectSchema, jsonValueSchema } from "../../../eval/shared/json.js";
+import { TOOL_NAME } from "../../../src/mcp/server.js";
 import { evaluationConfig, fixtureSlot } from "../support/records.js";
 
 import type {
@@ -23,12 +24,6 @@ import type { Condition } from "../../../eval/shared/schema.js";
 import type { MockLanguageModelV4 as FixtureModel } from "ai/test";
 
 const tasks = buildDebuggingTasks();
-const recordedObservationSchema = z.object({
-  kind: z.literal("probe"),
-  probe: z.string(),
-  outcome: z.string(),
-  provenance: z.literal("caller_reported"),
-});
 const sandbox: CodeSandboxConfig = {
   image: `node:24-bookworm-slim@sha256:${"a".repeat(64)}`,
 };
@@ -60,6 +55,20 @@ function toolOutput(prompt: FixturePrompt, toolName: string): JsonValue {
     return jsonValueSchema.parse(JSON.parse(text.text));
   }
   throw new Error(`${toolName} returned unsupported output: ${result.output.type}.`);
+}
+
+function toolTextOutput(prompt: FixturePrompt, toolName: string): string {
+  const result = prompt
+    .filter((message) => message.role === "tool")
+    .flatMap((message) => message.content)
+    .filter((part) => part.type === "tool-result" && part.toolName === toolName)
+    .at(-1);
+  if (result?.type !== "tool-result" || result.output.type !== "content") {
+    throw new Error(`Missing text output from ${toolName}.`);
+  }
+  const text = result.output.value.find((part) => part.type === "text");
+  if (text?.type !== "text") throw new Error(`${toolName} returned no text output.`);
+  return text.text;
 }
 
 const fixtureCodeExecutor: CodeExecutor = async (request): Promise<SandboxExecutionResult> => {
@@ -190,22 +199,21 @@ it("offers the same host Probe tool in no-MCP, Baseline, and Ultra Planning Cond
   );
 });
 
-it("records the host Probe result with investigation observe before grading the fixture answer", async () => {
+it("passes the host Probe result through work_through before grading the fixture answer", async () => {
   const task = tasks[0];
   if (task === undefined) throw new Error("Expected at least one debugging task.");
   const probeId = promptProbeId(task.prompt);
   let turn = 0;
   let availableTools: string[] = [];
   let returnedObservation: Observation | undefined;
-  let recordedObservation: Observation | undefined;
-  let recordedProbeId: string | undefined;
-  let recordedProvenance: string | undefined;
+  let workThroughInput: Record<string, JsonValue> | undefined;
+  let workThroughResponse: string | undefined;
 
   const result = await runEvaluation({
     config: evaluationConfig({
       conditions: ["ultrathinking"],
       models: [{ ...fixtureSlot, repeats: 1 }],
-      ultrathinkingServer: investigationFixtureServer,
+      ultrathinkingServer: workThroughFixtureServer,
       maxSteps: 8,
       codeSandbox: sandbox,
     }),
@@ -225,59 +233,27 @@ it("records the host Probe result with investigation observe before grading the 
               .object({ probeId: z.string(), observation: jsonObjectSchema })
               .parse(toolOutput(prompt, RUN_PROBE_TOOL_NAME));
             returnedObservation = probe.observation;
-            return toolCall("investigation", {
-              action: "open",
-              title: "Diagnose the listing boundary",
-              content: "Run the task Probe and compare its observed pages.",
-            });
+            workThroughInput = {
+              kind: "step",
+              content: `Probe ${probe.probeId} returned ${JSON.stringify(probe.observation)}. Use this evidence to diagnose the bug.`,
+            };
+            return toolCall(TOOL_NAME, workThroughInput);
           }
           if (turn === 3) {
-            const opened = z
-              .object({
-                investigation: z.object({ id: z.uuid() }),
-                branch: z.object({ id: z.uuid(), currentThoughtId: z.uuid() }),
-              })
-              .parse(toolOutput(prompt, "investigation"));
-            const probe = z
-              .object({ probeId: z.string(), observation: jsonObjectSchema })
-              .parse(toolOutput(prompt, RUN_PROBE_TOOL_NAME));
-            return toolCall("investigation", {
-              action: "observe",
-              investigationId: opened.investigation.id,
-              branchId: opened.branch.id,
-              expectedThoughtId: opened.branch.currentThoughtId,
-              observation: {
-                kind: "probe",
-                probe: probe.probeId,
-                outcome: JSON.stringify(probe.observation),
-              },
-            });
+            workThroughResponse = toolTextOutput(prompt, TOOL_NAME);
+            return textAnswer(task.expectedAnswer);
           }
-
-          const recorded = z
-            .object({
-              thought: z.object({
-                kind: z.literal("observation"),
-                observation: recordedObservationSchema,
-              }),
-            })
-            .parse(toolOutput(prompt, "investigation"));
-          recordedProbeId = recorded.thought.observation.probe;
-          recordedObservation = jsonObjectSchema.parse(
-            JSON.parse(recorded.thought.observation.outcome),
-          );
-          recordedProvenance = recorded.thought.observation.provenance;
-          return textAnswer(task.expectedAnswer);
+          throw new Error("The debugging fixture requested more than three model turns.");
         },
       }),
   });
 
-  expect(turn).toBe(4);
+  expect(turn).toBe(3);
   expect(availableTools).toContain(RUN_PROBE_TOOL_NAME);
+  expect(availableTools).toContain(TOOL_NAME);
   expect(returnedObservation).toEqual(expectedObservation(task));
-  expect(recordedProbeId).toBe(probeId);
-  expect(recordedObservation).toEqual(expectedObservation(task));
-  expect(recordedProvenance).toBe("caller_reported");
+  expect(workThroughInput?.["content"]).toContain(JSON.stringify(expectedObservation(task)));
+  expect(workThroughResponse).toContain("Use relevant results so far");
   expect(result.rows[0]?.error).toBeNull();
   expect(result.rows[0]).toMatchObject({
     status: "completed",
@@ -286,7 +262,6 @@ it("records the host Probe result with investigation observe before grading the 
   });
   expect(result.rows[0]?.steps.flatMap((step) => step.toolCalls).map((call) => call.name)).toEqual([
     RUN_PROBE_TOOL_NAME,
-    "investigation",
-    "investigation",
+    TOOL_NAME,
   ]);
 });

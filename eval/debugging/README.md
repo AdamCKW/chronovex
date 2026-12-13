@@ -25,7 +25,7 @@ pnpm exec vp test tests/eval/debugging/debugging.test.ts tests/eval/grading/grad
 node --import tsx eval/cli.ts --config eval/debugging/run.json --fixture
 ```
 
-The fixture writes its results, manifest, and summary under `eval/fixtures/out/`. It runs the real Chronovex MCP stdio CLI and a local Sequential Thinking stand-in. The Chronovex MCP script opens an Investigation and checks the returned ID before continuing. The test verifies tool calls and token usage for each Condition. The `debugging-diagnosis-v1` grader requires the correct cause and a JSON Observation with exact values. Formatting and object property order do not affect the grade.
+The fixture writes its results, manifest, and summary under `eval/fixtures/out/`. It uses a local Sequential Thinking stand-in and a local `work_through` fixture, then verifies tool calls and token usage for each Condition. The fixture model returns the fixed answer key so this checks runner mechanics, not model debugging ability. The `debugging-diagnosis-v1` grader requires the correct cause and a JSON Observation with exact values. Formatting and object property order do not affect the grade.
 
 ## Run a scored comparison
 
@@ -33,4 +33,4 @@ Freeze the task file before running any Condition. Expand the holdout before dra
 
 Copy `run.json`. Change the run ID and output paths, replace the fixture model with the same real model slot across Conditions, and build Chronovex MCP at the candidate revision. Use `--execute` with the copied configuration. The live run uses the pinned published Sequential Thinking package, the built Chronovex MCP CLI, and no MCP. Keep the host, prompts, other tools, step and token limits, and budget policy fixed. Record the Node and host versions and the candidate version and build hash with the run manifest. See the [evaluation guide](../README.md) for model and budget settings.
 
-Pair outcomes by task, model slot, and repeat. Report evidence-backed root-cause accuracy per Condition and the paired differences. Report `toolCallCount`, input tokens, and output tokens separately. Read token usage from `steps[].usage`. Account for failed or missing trials and missing token usage in the report.
+Pair outcomes by task, model slot, and repeat. The current Ultra Planning Condition exposes `work_through`; the retired Investigation tool is not part of this config. Report evidence-backed root-cause accuracy per Condition and the paired differences. Report `toolCallCount`, input tokens, and output tokens separately. Read token usage from `steps[].usage`. Account for failed or missing trials and missing token usage in the report.

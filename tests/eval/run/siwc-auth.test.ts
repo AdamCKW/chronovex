@@ -239,7 +239,6 @@ it("registers Chronovex MCP and resumes the saved session without another exchan
   await expect(signInWithChatGPT()).resolves.toBe(bearer);
   expect(firstRequests).toHaveLength(previousRequestCount);
 
-  // An existing registration without a session must still work.
   await unlink(sessionPath);
   const returning = await startSignIn();
   const returningRequests = serveAuthorization(returning);

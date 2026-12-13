@@ -15,10 +15,7 @@ function localScriptServer(scriptPath: string, extraArguments: string[] = []): S
 }
 
 export const nudgeFixtureServer = localScriptServer("eval/fixtures/nudge-server.ts");
-export const investigationFixtureServer = {
-  ...localScriptServer("src/index.ts"),
-  env: { ULTRATHINKING_TOOLS: "work_through,investigation" },
-};
+export const workThroughFixtureServer = localScriptServer("src/index.ts");
 
 export function baselineFixtureServer(
   baseline: Pick<EvaluationConfig["baselineServer"], "package" | "version">,

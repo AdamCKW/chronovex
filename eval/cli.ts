@@ -6,11 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { z } from "zod";
 
-import {
-  baselineFixtureServer,
-  investigationFixtureServer,
-  nudgeFixtureServer,
-} from "./fixtures/servers.js";
+import { baselineFixtureServer, nudgeFixtureServer } from "./fixtures/servers.js";
 import { readEvaluationConfigSnapshot, readTaskFile } from "./run/config.js";
 import { createProviderModel, openChatGPTPlan } from "./run/providers.js";
 import { formatError, runEvaluation } from "./run/runner.js";
@@ -138,10 +134,7 @@ function configForMode(config: EvaluationConfig, mode: ExecutionMode): Evaluatio
     return {
       ...config,
       baselineServer: baselineFixtureServer(config.baselineServer),
-      ultrathinkingServer:
-        config.fixtureScenario === "investigation"
-          ? investigationFixtureServer
-          : nudgeFixtureServer,
+      ultrathinkingServer: nudgeFixtureServer,
     };
   }
 
@@ -305,7 +298,7 @@ export async function runEvaluationCommand(
               slot.provider === "openai-chatgpt-plan" && createPlanModel !== undefined
                 ? createPlanModel(slot, modelContext.onProviderRequestTools)
                 : createProviderModel(slot, modelContext.onProviderRequestTools)
-          : (slot, context) => fixtures.createFixtureModel(slot, context, config.fixtureScenario),
+          : fixtures.createFixtureModel,
       onResult: async (row) => {
         if (!shouldPersistResultRow(argumentsParsed.mode, row)) return;
         await appendFile(resultsPath, `${JSON.stringify(row)}\n`, { mode: 0o600 });

@@ -1,6 +1,7 @@
 import { createMCPClient } from "@ai-sdk/mcp";
 import { StdioMCPTransport } from "@ai-sdk/mcp/mcp-stdio";
 import { MockLanguageModelV4 } from "ai/test";
+import fc from "fast-check";
 import { countTokens } from "gpt-tokenizer";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
@@ -8,6 +9,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-p
 
 import { createFixtureModel, textAnswer, toolCall } from "../../../eval/fixtures/model.js";
 import { nudgeFixtureServer } from "../../../eval/fixtures/servers.js";
+import {
+  estimateRequestCostUsd,
+  observedCostUsd,
+  totalWhenKnown,
+} from "../../../eval/run/accounting.js";
 import { createProviderModel } from "../../../eval/run/providers.js";
 import { runEvaluation } from "../../../eval/run/runner.js";
 import { MemoryBudgetLedger } from "../../../eval/run/spend.js";
@@ -18,7 +24,7 @@ import { evaluationConfig, fixtureSlot, runRow } from "../support/records.js";
 
 import type { ApiModelSlot, ModelSlot } from "../../../eval/run/config.js";
 import type { JsonValue } from "../../../eval/shared/json.js";
-import type { EvalRunResult, EvalTask } from "../../../eval/shared/schema.js";
+import type { EvalRunResult, EvalTask, TokenUsage } from "../../../eval/shared/schema.js";
 
 const server = setupServer();
 
@@ -43,6 +49,61 @@ const task: EvalTask = {
   graderId: "exact-answer-v1",
 };
 
+describe("evaluation usage and cost accounting", () => {
+  const tokens = fc.integer({ min: 0, max: 1_000_000 });
+  const rate = fc.integer({ min: 0, max: 1_000 });
+
+  it("prices a full response at the reserved cost and leaves missing usage unpriced", () => {
+    const plan: ModelSlot = {
+      id: "plan-model",
+      provider: "openai-chatgpt-plan",
+      model: "gpt-6-luna",
+      reasoningEffort: "none",
+      repeats: 1,
+    };
+    fc.assert(
+      fc.property(
+        tokens,
+        fc.integer({ min: 1, max: 20_000 }),
+        rate,
+        rate,
+        (inputTokens, outputTokens, inputUsdPerMillion, outputUsdPerMillion) => {
+          const slot: ApiModelSlot = {
+            ...fixtureSlot,
+            inputUsdPerMillion,
+            outputUsdPerMillion,
+            maxOutputTokens: outputTokens,
+          };
+          const usage: TokenUsage = {
+            inputTokens,
+            outputTokens,
+            totalTokens: null,
+            cachedInputTokens: null,
+            reasoningTokens: null,
+          };
+          const cost =
+            inputTokens * (inputUsdPerMillion / 1_000_000) +
+            outputTokens * (outputUsdPerMillion / 1_000_000);
+          expect(observedCostUsd(usage, slot)).toBeCloseTo(cost, 10);
+          expect(estimateRequestCostUsd(inputTokens, slot)).toBeCloseTo(cost, 10);
+          expect(observedCostUsd(usage, plan)).toBeNull();
+          expect(observedCostUsd({ ...usage, inputTokens: null }, slot)).toBeNull();
+          expect(observedCostUsd({ ...usage, outputTokens: null }, slot)).toBeNull();
+        },
+      ),
+    );
+  });
+
+  it("propagates missing counts through totals", () => {
+    fc.assert(
+      fc.property(fc.array(tokens), (values) => {
+        expect(totalWhenKnown(values)).toBe(values.reduce((sum, value) => sum + value, 0));
+        expect(totalWhenKnown([...values, null])).toBeNull();
+      }),
+    );
+  });
+});
+
 describe("evaluation task runner", () => {
   it("runs one neutral task across all Conditions and logs tool and check telemetry", async () => {
     const results = await runEvaluation({
@@ -51,8 +112,18 @@ describe("evaluation task runner", () => {
       ledger: MemoryBudgetLedger.create(9.5),
       createModel: createFixtureModel,
     });
+    const usageTotals = results.rows
+      .flatMap(({ steps }) => steps)
+      .reduce(
+        (totals, step) => ({
+          inputTokens: totals.inputTokens + (step.usage.inputTokens ?? 0),
+          outputTokens: totals.outputTokens + (step.usage.outputTokens ?? 0),
+        }),
+        { inputTokens: 0, outputTokens: 0 },
+      );
 
     expect(results.rows).toHaveLength(6);
+    expect(results.summary).toMatchObject(usageTotals);
     expect(results.rows.map((row) => row.condition)).toEqual([
       "no-mcp",
       "baseline",
@@ -450,33 +521,43 @@ describe("evaluation task runner", () => {
     expect(results.rows[0]?.steps).toHaveLength(25);
   });
 
-  it("reserves the request estimate and stops before a model call when the budget is exhausted", async () => {
-    const expensiveSlot: ModelSlot = {
-      ...fixtureSlot,
-      repeats: 1,
-      inputUsdPerMillion: 1,
-      outputUsdPerMillion: 1,
-      maxOutputTokens: 100_000,
-    };
-    const mock = new MockLanguageModelV4({ doGenerate: [textAnswer("4")] });
-    const results = await runEvaluation({
-      config: evaluationConfig({
-        conditions: ["no-mcp"],
-        models: [expensiveSlot],
-        budgetLimitUsd: 0.01,
-      }),
-      tasks: [task],
-      ledger: MemoryBudgetLedger.create(0.01),
-      createModel: () => mock,
-    });
+  it("rejects request estimates above budget before dispatch", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 10_001, max: 50_000 }),
+        fc.integer({ min: 1, max: 10 }),
+        async (maxOutputTokens, budgetThousandths) => {
+          const budgetLimitUsd = budgetThousandths / 1_000;
+          const expensiveSlot: ModelSlot = {
+            ...fixtureSlot,
+            repeats: 1,
+            inputUsdPerMillion: 0,
+            outputUsdPerMillion: 1,
+            maxOutputTokens,
+          };
+          const mock = new MockLanguageModelV4({ doGenerate: [textAnswer("4")] });
+          const results = await runEvaluation({
+            config: evaluationConfig({
+              conditions: ["no-mcp"],
+              models: [expensiveSlot],
+              budgetLimitUsd,
+            }),
+            tasks: [task],
+            ledger: MemoryBudgetLedger.create(budgetLimitUsd),
+            createModel: () => mock,
+          });
 
-    expect(mock.doGenerateCalls).toHaveLength(0);
-    expect(results.rows[0]).toMatchObject({
-      status: "budget-exhausted",
-      correct: null,
-      errorKind: "budget-limit",
-    });
-    expect(results.summary.reservedUsd).toBe(0);
+          expect(mock.doGenerateCalls).toHaveLength(0);
+          expect(results.rows[0]).toMatchObject({
+            status: "budget-exhausted",
+            correct: null,
+            errorKind: "budget-limit",
+          });
+          expect(results.summary).toMatchObject({ spendUsd: 0, reservedUsd: 0 });
+        },
+      ),
+      { numRuns: 20 },
+    );
   });
 
   it("counts marked Nudges returned by a stdio MCP tool", async () => {

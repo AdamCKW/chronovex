@@ -22,7 +22,7 @@ node --import tsx eval/luna/prepare.ts
 
 Preparation downloads pinned public sources into `tmp/luna-planning-v2/cache`. It checks the answer keys with the production graders and writes the task files, run configurations, and `corpus.json`. The manifest records source revisions, attribution, and SHA-256 hashes for the task files, configs, and grader. Preparation makes no model requests.
 
-The hard run config pins the Node image used by the debugging Probes. Every Condition receives the same host `run_probe` tool, which accepts a Probe ID and runs only that task-owned Probe in the sandbox. Probe code stays out of the model prompt. A prompted Investigation run can reuse the debugging task file and sandbox config with a separate system prompt.
+The hard run config pins the Node image used by the debugging Probes. Every Condition receives the same host `run_probe` tool, which accepts a Probe ID and runs only that task-owned Probe in the sandbox. Probe code stays out of the model prompt. The Investigation debugging report remains available as historical analysis of archived results; it validates the original configs, task hash, manifests, result rows, and recovery metadata, and never starts trials.
 
 ## Check tool use and run the paired comparison
 

@@ -7,8 +7,13 @@
     "chronovex-mcp": "./dist/index.js"
   },
   "files": [
-    "dist",
-    "docs/investigations.md"
+    "dist/index.js",
+    "dist/mcp/server.js",
+    "dist/mcp/thought.js",
+    "dist/transport/http.js",
+    "docs/digest-and-effort.md",
+    "docs/evaluation-results.md",
+    "docs/streamable-http.md"
   ],
   "engines": {
     "node": "^24.11.0 || >=26.0.0"

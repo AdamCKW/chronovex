@@ -1,15 +1,7 @@
-import { Client } from "@modelcontextprotocol/client";
-import { InMemoryTransport } from "@modelcontextprotocol/server";
 import fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
 
-import {
-  createHttpInvestigationScopes,
-  registerHttpInvestigation,
-  registerInvestigation,
-} from "../../src/mcp/investigation.js";
-import { createServer, readServerOptions } from "../../src/mcp/server.js";
 import { callChain, callWorkThrough, connectInMemory } from "../support/work-through-client.js";
 
 const STABLE = "stayed the same";
@@ -25,107 +17,19 @@ const toolPropertySchema = z.looseObject({
   description: z.string().optional(),
 });
 const toolInputSchema = z.looseObject({
+  type: z.literal("object"),
   required: z.array(z.string()),
   properties: z.unknown(),
 });
 
-type ToolDescriptions = {
-  instructions: string | undefined;
-  tools: { name: string; description: string | undefined }[];
-};
-
-async function listToolDescriptions(
-  server: ReturnType<typeof createServer>,
-): Promise<ToolDescriptions> {
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "description-test-client", version: "1.0.0" });
-  try {
-    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-    const { tools } = await client.listTools();
-    return {
-      instructions: client.getInstructions(),
-      tools: tools.map(({ name, description }) => ({ name, description })),
-    };
-  } finally {
-    await Promise.all([client.close(), server.close()]);
-  }
-}
-
-describe("server launch tool selection", () => {
-  it("defaults to work_through only", () => {
-    expect(readServerOptions({}).tools).toEqual(["work_through"]);
-  });
-
-  it("publishes each selected tool once regardless of spaces and duplicates", () => {
-    const names = ["work_through", "investigation"] as const;
-    const entries = fc.record({
-      name: fc.constantFrom(...names),
-      padding: fc.constantFrom("", " ", "\t", "  "),
-    });
-    fc.assert(
-      fc.property(fc.array(entries, { minLength: 1, maxLength: 12 }), (selection) => {
-        const configured = selection.map(({ name, padding }) => `${padding}${name}${padding}`);
-        const expected = names.filter((name) => selection.some((entry) => entry.name === name));
-        expect(readServerOptions({ ULTRATHINKING_TOOLS: configured.join(",") }).tools).toEqual(
-          expected,
-        );
-      }),
-    );
-  });
-
-  it("reports empty and unsupported entries in a selection", () => {
-    const unknownTool = fc
-      .string({ unit: "grapheme-ascii", maxLength: 12 })
-      .map((name) => `bad-${encodeURIComponent(name)}`);
-    const invalidEntry = fc.oneof(fc.constant(""), unknownTool);
-    fc.assert(
-      fc.property(invalidEntry, (name) => {
-        expect(() => readServerOptions({ ULTRATHINKING_TOOLS: `work_through,${name}` })).toThrow(
-          name === "" ? /empty/i : name,
-        );
-      }),
-    );
-  });
-});
-
 describe("work_through tool contract", () => {
-  it("advertises search-first descriptions and short server guidance", async () => {
-    const options = { tools: ["work_through", "investigation"] as const };
-    const defaultDescriptions = await listToolDescriptions(createServer());
-    const stdioServer = createServer(options);
-    registerInvestigation(stdioServer);
-    const stdioDescriptions = await listToolDescriptions(stdioServer);
-
-    const httpServer = createServer(options);
-    const scopes = createHttpInvestigationScopes();
-    registerHttpInvestigation(httpServer, scopes);
-    try {
-      const httpDescriptions = await listToolDescriptions(httpServer);
-      for (const published of [defaultDescriptions, stdioDescriptions, httpDescriptions]) {
-        expect(published.instructions).toContain("work_through");
-        expect(published.instructions?.length).toBeLessThan(512);
-        expect(published.tools[0]?.description).toContain("difficult planning");
-      }
-      expect(defaultDescriptions.instructions).not.toContain("investigation");
-      expect(defaultDescriptions.tools.map(({ name }) => name)).toEqual(["work_through"]);
-      for (const published of [stdioDescriptions, httpDescriptions]) {
-        expect(published.instructions).toContain("sustained debugging");
-        expect(published.tools.find(({ name }) => name === "investigation")?.description).toContain(
-          "host Observations",
-        );
-      }
-      expect(
-        httpDescriptions.tools.find(({ name }) => name === "investigation")?.description,
-      ).toContain("isolated server scope");
-    } finally {
-      scopes.close();
-    }
-  });
-
   it("advertises only work_through with its schema and read-only annotations", async () => {
     const connected = await connectInMemory();
     const { tools } = await connected.listTools();
 
+    expect(connected.getInstructions()).toContain("work_through");
+    expect(connected.getInstructions()?.length).toBeLessThan(512);
+    expect(tools[0]?.description).toContain("difficult planning");
     expect(tools.map((tool) => tool.name)).toEqual(["work_through"]);
     expect(tools[0]).toMatchObject({
       annotations: {
@@ -351,29 +255,34 @@ describe("stable-answer Nudge", () => {
 });
 
 describe("duplicate-Thought Nudge", () => {
-  it("fires when normalized content matches one of the three recent Thoughts", async () => {
-    const replies = await callChain(await connectInMemory(), [
-      { kind: "step", content: "Repeat   this." },
-      { kind: "step", content: "A different useful Thought." },
-      { kind: "step", content: "Repeat this." },
-    ]);
-
-    expect(replies.map((reply) => reply.nudges)).toEqual([0, 0, 1]);
-    expect(replies[2]?.text).toContain(DUPLICATE);
-    expect(replies[2]?.text).toContain(ANSWER_NOW);
-    expect(replies[2]?.text).toContain(UNCERTAINTY_ONLY);
-  });
-
-  it("does not fire when the match is outside the three-Thought window", async () => {
-    const replies = await callChain(await connectInMemory(), [
-      { kind: "step", content: "old Thought" },
-      { kind: "step", content: "new Thought one" },
-      { kind: "step", content: "new Thought two" },
-      { kind: "step", content: "new Thought three" },
-      { kind: "step", content: "old Thought" },
-    ]);
-
-    expect(replies.at(-1)?.nudges).toBe(0);
+  it("flags normalized repeats only within the previous three Thoughts", async () => {
+    const client = await connectInMemory();
+    await fc.assert(
+      fc.asyncProperty(fc.string({ maxLength: 40 }), async (suffix) => {
+        const original = await callWorkThrough(client, {
+          kind: "step",
+          content: `Repeat   this ${suffix}`,
+        });
+        let digest = original.digest;
+        for (let distance = 1; distance <= 4; distance++) {
+          const repeat = await callWorkThrough(client, {
+            kind: "step",
+            content: `Repeat this ${suffix}`,
+            digest,
+          });
+          expect(repeat.nudges).toBe(distance <= 3 ? 1 : 0);
+          expect(repeat.text.includes(DUPLICATE)).toBe(distance <= 3);
+          const next = await callWorkThrough(client, {
+            kind: "step",
+            content: `Other step ${distance}`,
+            digest,
+          });
+          expect(next.nudges).toBe(0);
+          digest = next.digest;
+        }
+      }),
+      { numRuns: 20 },
+    );
   });
 });
 

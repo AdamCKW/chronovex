@@ -1,6 +1,6 @@
 # Chronovex MCP
 
-An MCP server for working through multi-step problems and long-running investigations.
+An MCP server for working through multi-step problems.
 
 ## Models
 
@@ -15,7 +15,7 @@ _Avoid_: Dumb model, base model
 ## Thinking
 
 **Thought**:
-One step of reasoning the model writes into the chat through the server's tools.
+One step of reasoning the model writes into the chat through `work_through`.
 _Avoid_: Step, note, memory
 
 **Transcript**:
@@ -34,35 +34,8 @@ _Avoid_: Session id, state, cursor
 Advice the server adds to its reply when it notices something about the Thoughts (repeated Thoughts, an answer that has stopped changing, too many Thoughts). A Nudge never blocks a call.
 _Avoid_: Warning, error, critique
 
-## Investigations
-
-**Investigation**:
-A body of work to diagnose a problem or compare approaches.
-
-**Branch**:
-A line of reasoning in an Investigation that can proceed independently of other lines. An alternative Branch starts from an earlier Thought.
-
-**Revision**:
-A Thought that identifies and reconsiders an earlier Thought. A Revision applies to its own Branch and preserves the earlier Thought.
-
-**Probe**:
-A test or inspection that addresses a question in an Investigation.
-
-**Observation**:
-The result of a Probe under the conditions in which it ran.
-
 **Check**:
-A Probe that tests a specific claim and records the result and its source.
-
-**Verification**:
-Confirmation that evidence from an established source supports a specific claim.
-
-**Conclusion**:
-A recorded finding or chosen approach in an Investigation. It cites supporting Observations and records any open questions.
-
-**Investigation scope**:
-A collection of Investigations selected by a server-generated `scopeId` on one running HTTP server.
-_Avoid_: HTTP session
+A Thought that independently checks a candidate answer.
 
 ## Evaluation
 
