@@ -1,6 +1,7 @@
 {
   "name": "chronovex-mcp",
-  "version": "0.2.0-rc.0",
+  "version": "0.2.0",
+  "license": "MIT",
   "description": "Chronovex MCP server",
   "type": "module",
   "bin": {
@@ -20,6 +21,8 @@
   },
   "scripts": {
     "dev": "tsx watch src/index.ts",
+    "install:cli": "pnpm install --frozen-lockfile && pnpm pack --out tmp/chronovex-mcp.tgz && npm install --global ./tmp/chronovex-mcp.tgz",
+    "prepack": "pnpm build",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/index.js",
     "eval": "node --import tsx eval/cli.ts",

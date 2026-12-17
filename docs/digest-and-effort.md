@@ -1,21 +1,18 @@
 # Digest and effort guidance
 
-## Digest v3
+## Digest v4
 
-The server keeps no Thought history. Each reply carries an unsigned, base64url-encoded v3 Digest that the model can return on its next call. The fixed binary layout is:
+The server keeps no Thought history. Each reply carries an unsigned base64url token. Version 4 uses 81 bytes, or 108 characters. The header stores the version, an eight-byte big-endian count, the recent Thought count, an answer mask, and the evidence count. Three 15-byte slots hold branch, content, and answer fingerprints. Three six-byte slots hold a branch-specific hypothesis fingerprint and an outcome byte. A six-byte random nonce ends the token.
 
-| Bytes | Field                                                                                   |
-| ----- | --------------------------------------------------------------------------------------- |
-| 1     | Format version (`3`)                                                                    |
-| 8     | Thought count, unsigned 64-bit big-endian                                               |
-| 1     | Number of recent Thought entries (one to three)                                         |
-| 1     | Bit mask marking which recent entries include an answer                                 |
-| 30    | Three fixed slots, each with a 5-byte content fingerprint and 5-byte answer fingerprint |
-| 6     | Random nonce                                                                            |
+The server accepts v3 tokens and treats their Thoughts as unlabelled, with no evidence history. It emits v4 on the next call. Missing, malformed, unsupported, or exhausted tokens start a new chain at count one.
 
-Each fingerprint is the first five bytes of SHA-256 over the normalized content or answer encoded as UTF-8. Normalization applies Unicode NFC, trims leading and trailing JavaScript whitespace, and collapses each internal run of JavaScript whitespace to one ASCII space. Case and punctuation are preserved. Missing answers have a clear bit in the mask and zero-filled fingerprint bytes. Unused recent slots are zero-filled. The complete token is 47 bytes, or 63 base64url characters, including space for three recent entries. This stays below the approximate 120-character target without embedding Thought text or answers. The fingerprint is comparison data, not proof of identity; its 40-bit prefix can collide. Version 2 used different fingerprint input semantics, so a v2 Digest is rejected and starts a fresh chain after this change.
+## Signals
 
-The decoder accepts only canonical base64url, the exact v3 length and version, a positive unsigned 64-bit count, a matching recent-entry count, and valid mask and padding bits. A missing, malformed, unsupported, or exhausted Digest starts a fresh chain at count one, without historical Nudges on that call. Every accepted Thought advances the count in a valid chain. All cross-Thought comparison data travels in the token; no per-call state is retained by the server.
+All signals are optional and caller-reported. Chronovex cannot verify the evidence or infer a stall from free text.
+
+- Use `signals.branch` to label an alternative. Only matching branches within the last three Thoughts count toward duplicate, stable-answer, and oscillation checks. All branches share the soft cap.
+- Send up to three `signals.evidence` entries per call. Each has a `hypothesis` label and an `outcome` of `supports`, `refutes`, or `inconclusive`. Opposite outcomes for the same branch and hypothesis trigger a Nudge within a call or against the last three conclusive entries across branches.
+- Set `signals.progress` to `blocked` or `no_progress` to request a change of approach. Use `advanced` or omit the field otherwise.
 
 Copy the newest Digest exactly to continue a chain. If it is dropped or malformed, the next call starts a fresh chain. Digests are unsigned and replayable: an old Digest can roll back the count and repeat a soft-cap Nudge. The server cannot detect a dropped or replayed Digest or determine that it belongs to a different branch. The one-time Nudge behavior therefore applies to a continuously advancing chain.
 

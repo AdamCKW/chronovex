@@ -119,7 +119,7 @@ export async function startHttpServer(
   options: HttpServerOptions,
   createMcpServerFactory: () => McpServer,
 ): Promise<RunningHttpServer> {
-  const handler = createMcpHandler(createMcpServerFactory, { legacy: "reject" });
+  const handler = createMcpHandler(createMcpServerFactory, { legacy: "stateless" });
   const nodeHandler = toNodeHandler(handler);
   const allowedHostnames = new Set(
     options.allowedOriginHostnames.map((hostname) => hostname.toLowerCase()),

@@ -1,11 +1,11 @@
 # Streamable HTTP
 
-The HTTP host must support MCP `2026-07-28`.
+The HTTP endpoint supports MCP `2026-07-28` and legacy 2025 initialization.
 
 The CLI uses stdio unless you explicitly select HTTP:
 
 ```sh
-node dist/index.js --transport http
+chronovex-mcp --transport http
 ```
 
 Streamable HTTP listens at `http://127.0.0.1:3000/mcp` by default. Set these environment variables to change the listener and Origin policy:

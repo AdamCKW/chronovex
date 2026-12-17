@@ -10,7 +10,7 @@ Chronovex is a Model Context Protocol server with one tool, `work_through`. It f
 
 Imagine an agent planning a release. It picks Friday, switches to Monday, then picks Friday again. On the third call, Chronovex replies with this prompt.
 
-> [Nudge] Your candidate answer has returned to an earlier alternative. Identify what evidence would distinguish the alternatives.
+> [Nudge] Your candidate answer has returned to an earlier alternative. Find evidence that distinguishes the competing answers.
 
 Now the agent has a concrete next step. Check who can roll back the release over the weekend.
 
@@ -18,28 +18,31 @@ The server keeps no conversation history. Each reply ends with a **Digest**, a s
 
 ## Quick start
 
-Use Node.js 24.11 or later in the 24.x series, or Node.js 26 or later. You'll need pnpm 12.26.0 and a host that supports MCP `2026-07-28`.
+Use Node.js 24.11 or later in the 24.x series, or Node.js 26 or later. Both stdio and Streamable HTTP accept MCP `2026-07-28` and the legacy 2025 initialization handshake.
 
-### 1. Build from the repository root
+### 1. Install Chronovex
+
+From a source checkout, run one command with pnpm 12.26.0.
 
 ```sh
-pnpm install
-pnpm build
-node -p "require('node:path').resolve('dist/index.js')"
+pnpm install:cli
 ```
 
-Copy the absolute path printed by the last command.
+Once [v0.2.0](https://github.com/AdamCKW/ultra-planning/releases/tag/v0.2.0) is published, install the pinned build without a checkout or pnpm.
+
+```sh
+npm install --global https://github.com/AdamCKW/ultra-planning/releases/download/v0.2.0/chronovex-mcp-0.2.0.tgz
+```
 
 ### 2. Connect your host
 
-**Stdio** · If your host uses `mcpServers`, replace the example path below with the one you copied.
+**Stdio** · For hosts that use `mcpServers`, add this entry. If the host cannot find the executable, use the absolute path from `command -v chronovex-mcp`.
 
 ```json
 {
   "mcpServers": {
     "chronovex-mcp": {
-      "command": "node",
-      "args": ["/absolute/path/to/dist/index.js"]
+      "command": "chronovex-mcp"
     }
   }
 }
@@ -48,7 +51,7 @@ Copy the absolute path printed by the last command.
 **Streamable HTTP** · If your host connects by URL, run this command instead. Leave the process running and connect to `http://127.0.0.1:3000/mcp`.
 
 ```sh
-node dist/index.js --transport http
+chronovex-mcp --transport http
 ```
 
 For remote access, [configure a gateway with authentication and TLS](docs/streamable-http.md#self-hosted-gateway-boundary) before exposing the listener.
@@ -75,12 +78,13 @@ Copy the token after `digest:` from the last line of the reply. Repeat the call 
 
 Use `work_through` when one decision depends on another. Answer direct questions in chat.
 
-| Field     | What to send                                                       |
-| --------- | ------------------------------------------------------------------ |
-| `kind`    | Choose `plan`, `step`, `check`, or `final` in any order.           |
-| `content` | Describe the step or check in one short statement.                 |
-| `answer`  | Include a candidate answer when you want to track changes.         |
-| `digest`  | Copy the latest token exactly to continue. Omit it to start fresh. |
+| Field     | What to send                                                                                                       |
+| --------- | ------------------------------------------------------------------------------------------------------------------ |
+| `kind`    | Choose `plan`, `step`, `check`, or `final` in any order.                                                           |
+| `content` | Describe the step or check in one short statement.                                                                 |
+| `answer`  | Include a candidate answer when you want to track changes.                                                         |
+| `digest`  | Copy the latest token exactly to continue. Omit it to start fresh.                                                 |
+| `signals` | Optionally report a branch, evidence outcomes, or progress. See [signal rules](docs/digest-and-effort.md#signals). |
 
 When you can answer, reply to the user. A `final` call is optional. [See the nudge rules and soft cap](docs/digest-and-effort.md) to tune how often the tool prompts you.
 
@@ -90,11 +94,23 @@ GPT-6 Luna scored higher with Chronovex on fully graded hard-task pairs. Failed 
 
 [Read the scores, token costs, and limitations](docs/evaluation-results.md), including the results that led us to retire Investigation.
 
+## Diagnostics
+
+Set `CHRONOVEX_DEBUG=1` in the server environment to log tool outcomes to stderr. Diagnostics omit thought text, answers, and digests. Leave the variable unset to disable them.
+
 ## Development
 
-| Goal                                             | Command                   |
-| ------------------------------------------------ | ------------------------- |
-| Restart the stdio server on edits                | `pnpm dev`                |
-| Check formatting, lint, types, and tests         | `pnpm check`              |
-| Run the evaluation workflow without a live model | `pnpm eval:fixtures`      |
-| Create a local preview tarball                   | `pnpm build && pnpm pack` |
+| Goal                                             | Command              |
+| ------------------------------------------------ | -------------------- |
+| Restart the stdio server on edits                | `pnpm dev`           |
+| Check formatting, lint, types, and tests         | `pnpm check`         |
+| Run the evaluation workflow without a live model | `pnpm eval:fixtures` |
+| Create a local preview tarball                   | `pnpm pack`          |
+
+## Releases
+
+Set the version in `package.json` and update the install commands above. Push a matching Git tag such as `v0.2.0`. The release workflow checks the tag, runs the project checks, and publishes the npm tarball and `SHA256SUMS` on GitHub. Tags with a prerelease suffix produce GitHub prereleases.
+
+## License
+
+[MIT](LICENSE)

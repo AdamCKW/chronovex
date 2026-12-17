@@ -253,7 +253,7 @@ it("passes the host Probe result through work_through before grading the fixture
   expect(availableTools).toContain(TOOL_NAME);
   expect(returnedObservation).toEqual(expectedObservation(task));
   expect(workThroughInput?.["content"]).toContain(JSON.stringify(expectedObservation(task)));
-  expect(workThroughResponse).toContain("Use relevant results so far");
+  expect(workThroughResponse).toContain("test a hypothesis with relevant evidence");
   expect(result.rows[0]?.error).toBeNull();
   expect(result.rows[0]).toMatchObject({
     status: "completed",

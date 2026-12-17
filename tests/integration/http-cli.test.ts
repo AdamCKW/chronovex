@@ -151,28 +151,23 @@ describe("CLI over Streamable HTTP", () => {
     expect(runningServer.output.stdout).toBe("");
   });
 
-  it("rejects the 2025 initialization handshake", async () => {
+  it("negotiates legacy MCP and serves tool listing and calls", async () => {
     if (server === undefined) throw new Error("HTTP CLI did not start");
-    const response = await fetch(server.endpoint, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        "mcp-protocol-version": "2025-11-25",
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: {
-          protocolVersion: "2025-11-25",
-          capabilities: {},
-          clientInfo: { name: "http-2025-client", version: "1.0.0" },
-        },
-      }),
+    const client = new Client(
+      { name: "http-2025-client", version: "1.0.0" },
+      { versionNegotiation: { mode: "legacy" } },
+    );
+    onTestFinished(async () => {
+      await client.close();
     });
 
-    expect(response.status).toBe(400);
-    expect(await response.text()).toContain("-32022");
+    await client.connect(new StreamableHTTPClientTransport(server.endpoint));
+    const { tools } = await client.listTools();
+    expect(tools.map(({ name }) => name)).toEqual(["work_through"]);
+    const reply = await callWorkThrough(client, {
+      kind: "step",
+      content: "legacy HTTP tool call",
+    });
+    expect(reply.result.content).toHaveLength(1);
   });
 });

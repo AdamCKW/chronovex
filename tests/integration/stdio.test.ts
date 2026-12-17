@@ -29,15 +29,20 @@ describe("CLI over stdio", () => {
     expect(diagnostics).toContain("MCP server running on stdio");
   });
 
-  it("rejects the 2025 initialization handshake", async () => {
+  it("negotiates legacy MCP and serves tool listing and calls", async () => {
     const client = new Client(
       { name: "stdio-2025-client", version: "1.0.0" },
       { versionNegotiation: { mode: "legacy" } },
     );
     try {
-      await expect(
-        client.connect(new StdioClientTransport({ ...serverCommand, stderr: "pipe" })),
-      ).rejects.toThrow();
+      await client.connect(new StdioClientTransport({ ...serverCommand, stderr: "pipe" }));
+      const { tools } = await client.listTools();
+      expect(tools.map(({ name }) => name)).toEqual(["work_through"]);
+      const reply = await callWorkThrough(client, {
+        kind: "step",
+        content: "legacy stdio tool call",
+      });
+      expect(reply.result.content).toHaveLength(1);
     } finally {
       await client.close();
     }
